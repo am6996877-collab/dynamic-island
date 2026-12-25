@@ -48,19 +48,17 @@ class Media(QObject):
         from winrt.windows.media.control import (
             GlobalSystemMediaTransportControlsSessionManager as Manager)
         self.wake = asyncio.Event()
-        manager = None
         while True:
             try:
-                if manager is None:
-                    manager = await Manager.request_async()
+                # Ask anew each time: Windows updates a kept session up to 10 seconds late.
+                manager = await Manager.request_async()
                 self.session = manager.get_current_session()
                 self.changed.emit(await self._read() if self.session else None)
             except Exception as error:
                 log.warning("media read failed: %r", error)
-                manager = None
                 self.changed.emit(None)
             try:
-                await asyncio.wait_for(self.wake.wait(), 1.0)
+                await asyncio.wait_for(self.wake.wait(), 0.3)
             except asyncio.TimeoutError:
                 pass
             self.wake.clear()

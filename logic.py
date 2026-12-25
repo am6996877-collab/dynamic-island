@@ -91,6 +91,12 @@ def current_line(lines, position):
     return lines[index][1] if index >= 0 else ""
 
 
+def next_line_in(lines, position):
+    """Seconds until the next line starts, or None after the last one."""
+    index = bisect_right(lines, position, key=lambda line: line[0])
+    return lines[index][0] - position if index < len(lines) else None
+
+
 NAMES = {"msedge": "Edge", "msedgewebview2": "Web apps", "code": "VS Code", "vlc": "VLC",
          "whatsappdesktop": "WhatsApp", "whatsapp.root": "WhatsApp", "applicationframehost": "Windows app",
          "wallpaper64": "Wallpaper", "wallpaper32": "Wallpaper"}

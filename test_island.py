@@ -48,6 +48,43 @@ class LogicTests(unittest.TestCase):
         self.assertFalse(right_to_left("Hello \u0645\u0631\u062d\u0628\u0627"))
         self.assertFalse(right_to_left("\u266a 12:30"))
 
+    def test_time_to_the_next_line(self):
+        lines = [(10.0, "a"), (12.0, "b")]
+        self.assertEqual(logic.next_line_in(lines, 9.5), 0.5)
+        self.assertEqual(logic.next_line_in(lines, 10.0), 2.0)
+        self.assertIsNone(logic.next_line_in(lines, 12.0))
+        self.assertIsNone(logic.next_line_in([], 1.0))
+
+    def test_playback_is_asked_for_anew(self):
+        """Windows updates a kept session up to 10 seconds late."""
+        import asyncio
+        import sources
+        asked, reads = [], []
+
+        class Manager:
+            @staticmethod
+            async def request_async():
+                asked.append(len(asked))
+                return MagicMock(get_current_session=lambda number=len(asked): number)
+
+        class Stop(BaseException):
+            pass
+
+        media = sources.Media()
+
+        async def read():
+            reads.append(media.session)
+            media.wake.set()
+            if len(reads) == 3:
+                raise Stop
+        media._read = read
+        with patch.dict("sys.modules", {"winrt.windows.media.control": MagicMock(
+                GlobalSystemMediaTransportControlsSessionManager=Manager)}):
+            with self.assertRaises(Stop):
+                asyncio.run(media._main())
+        media.loop.close()
+        self.assertEqual(reads, [1, 2, 3])
+
     def test_cover_colors(self):
         glow, _ = logic.cover_colors([(200, 30, 30)] * 60 + [(128, 128, 128)] * 40)
         self.assertGreater(glow[0], glow[2] + 60)
@@ -257,6 +294,21 @@ class ControlTests(unittest.TestCase):
         self.assertEqual((self.island.state, self.island.line()), ("lyrics", "right"))
         self.island.on_media(track(key=("Spotify.exe", "C", "B")))
         self.assertEqual(self.island.lines, [])
+
+    def test_line_changes_on_time(self):
+        self.island.hovered = False
+        self.island.on_media(track(position=60.0))
+        self.island.lines = [(0.0, "one"), (60.1, "two")]
+        self.island.refresh()
+        self.island.frames.stop()
+        self.island.update = MagicMock()
+        self.island.poll_repaint()
+        self.island.update.reset_mock()
+        end = time.monotonic() + 0.25
+        while time.monotonic() < end and not self.island.update.called:
+            QApplication.processEvents()
+        self.assertTrue(self.island.update.called)
+        self.assertEqual(self.island.line(), "two")
 
     def test_lyrics_when_the_length_arrives_late(self):
         self.island.hovered = False

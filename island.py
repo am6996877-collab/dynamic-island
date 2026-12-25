@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QApplication, QFileIconProvider, QMenu, QWidget
 import extras
 import sources
 from logic import (BatteryEvents, choose_state, clamp, cover_colors, current_line, fmt_time,
-                   live_position, lyrics_id)
+                   live_position, lyrics_id, next_line_in)
 
 log = logging.getLogger("island")
 
@@ -314,6 +314,10 @@ class Island(QWidget):
         if minute != self.minute or self.timer_end or self.state in ("music", "lyrics", "player"):
             self.minute = minute
             self.update()
+        if self.lines and self.track and self.track["playing"]:
+            wait = next_line_in(self.lines, self.position())
+            if wait is not None and wait < 0.3:  # change the line right on time
+                QTimer.singleShot(int(wait * 1000) + 20, self.update)
         if self.state not in ("idle", "sliver"):
             self.active_at = now
         if self.state == "idle" and now - self.active_at > 60 and self.dim > 0.55:
