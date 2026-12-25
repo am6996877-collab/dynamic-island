@@ -17,6 +17,10 @@ A dynamic island for this laptop: a black pill at the top center of the main scr
 
 It hides in full-screen games and videos, dims when idle and moves a few pixels now and then to protect the OLED screen.
 
+## Anghami
+
+Anghami does not tell Windows what it plays, so the island reads the song from its window title and uses the media keys for play, next and previous. That means no cover, seek bar, shuffle or repeat. Lyrics start with the next song after the island first sees Anghami, and go out of step if you jump inside a song in Anghami.
+
 ## Favorite apps
 
 Put up to 16 shortcuts in the `apps` folder (right-click the island, then **Choose apps...**).

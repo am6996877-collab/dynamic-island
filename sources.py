@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
-from logic import clamp, is_fullscreen
+from logic import TitlePlayer, clamp, is_fullscreen, pick_player
 
 log = logging.getLogger("island")
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -21,7 +21,11 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 # ---------------------------------------------------------------- music
 class Media(QObject):
-    """Follows whatever Windows says is playing (Spotify, browsers, VLC...)."""
+    """Follows whatever Windows says is playing (Spotify, browsers, VLC...).
+
+    Anghami tells Windows nothing, so its song is read from its window title and
+    it is controlled with the keyboard's media keys.
+    """
 
     changed = Signal(object)  # dict, or None when nothing is open
 
@@ -33,6 +37,8 @@ class Media(QObject):
         self.track_key = None
         self.cover = b""
         self.cover_tries = 0
+        self.anghami = TitlePlayer("anghami")
+        self.source = "system"  # or "title" for Anghami
 
     def start(self):
         threading.Thread(target=self._run, daemon=True, name="media").start()
@@ -53,7 +59,10 @@ class Media(QObject):
                 # Ask anew each time: Windows updates a kept session up to 10 seconds late.
                 manager = await Manager.request_async()
                 self.session = manager.get_current_session()
-                self.changed.emit(await self._read() if self.session else None)
+                system = await self._read() if self.session else None
+                other = self.anghami.update(window_title("anghami.exe"), time.monotonic())
+                self.source = pick_player(system, other, self.source) or "system"
+                self.changed.emit(other if self.source == "title" else system)
             except Exception as error:
                 log.warning("media read failed: %r", error)
                 self.changed.emit(None)
@@ -131,13 +140,25 @@ class Media(QObject):
         if self.wake is not None:
             asyncio.run_coroutine_threadsafe(go(), self.loop)
 
+    def _press(self, key):
+        press_key(key)
+        if self.wake is not None:
+            self.loop.call_soon_threadsafe(self.loop.call_later, 0.15, self.wake.set)
+
     def play_pause(self):
+        if self.source == "title":
+            return self._press(0xB3)
         self._send(lambda s: s.try_toggle_play_pause_async())
 
     def next(self):
+        if self.source == "title":
+            return self._press(0xB0)
         self._send(lambda s: s.try_skip_next_async())
 
     def previous(self):
+        if self.source == "title":
+            self.anghami.restart()
+            return self._press(0xB1)
         self._send(lambda s: s.try_skip_previous_async())
 
     def seek(self, seconds):
@@ -299,6 +320,45 @@ user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctyp
 user32.SetForegroundWindow.argtypes = [wintypes.HWND]
 kernel32.CreateMutexW.restype = wintypes.HANDLE
 kernel32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+
+
+_EnumProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+user32.EnumWindows.argtypes = [_EnumProc, wintypes.LPARAM]
+user32.InternalGetWindowText.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+kernel32.OpenProcess.restype = wintypes.HANDLE
+kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                ctypes.POINTER(wintypes.DWORD)]
+kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+
+def window_title(program):
+    """The title of the program's window that has " - " in it, or None. Other titles are ignored."""
+    found = []
+
+    def look(hwnd, _):
+        text = ctypes.create_unicode_buffer(512)
+        user32.InternalGetWindowText(hwnd, text, 512)  # never waits for a busy window
+        if " - " in text.value:
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            process = kernel32.OpenProcess(0x1000, False, pid.value)
+            if process:
+                path, size = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+                if (kernel32.QueryFullProcessImageNameW(process, 0, path, ctypes.byref(size))
+                        and path.value.lower().endswith("\\" + program)):
+                    found.append(text.value)
+                kernel32.CloseHandle(process)
+        return not found
+    user32.EnumWindows(_EnumProc(look), 0)
+    return found[0] if found else None
+
+
+def press_key(key):
+    """Press and release a media key."""
+    user32.keybd_event(key, 0, 1, 0)
+    user32.keybd_event(key, 0, 3, 0)
 
 
 def front_window():

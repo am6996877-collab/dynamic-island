@@ -72,7 +72,57 @@ def live_position(position, age, duration, playing, rate=1.0):
     """Players report their position only now and then, so fill in the gap."""
     if playing:
         position += max(0.0, age) * (rate or 1.0)
-    return clamp(position, 0.0, max(duration, 0.0))
+    return clamp(position, 0.0, duration if duration > 0 else float("inf"))  # 0 means unknown
+
+
+def title_song(title):
+    """(song, artist, playing) from a window title such as "\u25b6 Song - Artist"."""
+    playing = (title or "").startswith("\u25b6")
+    song, dash, artist = (title or "").lstrip("\u25b6 ").rpartition(" - ")
+    if not (dash and song.strip() and artist.strip()) or song.strip().lower().startswith("anghami"):
+        return None
+    return song.strip(), artist.strip(), playing
+
+
+class TitlePlayer:
+    """Follows a player that shows its song only in its window title, and keeps time itself."""
+
+    def __init__(self, app):
+        self.app = app
+        self.song = None
+        self.position, self.playing, self.seen = 0.0, False, 0.0
+        self.timed = False  # the position is known only for songs seen from their start
+
+    def update(self, title, now):
+        found = title_song(title)
+        if found is None:
+            self.playing = False
+            return None
+        song = found[:2]
+        if song != self.song:
+            self.timed = self.song is not None
+            self.song, self.position = song, 0.0
+        elif self.playing:
+            self.position += now - self.seen
+        self.playing, self.seen = found[2], now
+        return {"key": (self.app, *song), "title": song[0], "artist": song[1], "cover": b"",
+                "playing": self.playing, "position": self.position, "duration": 0.0, "age": 0.0,
+                "rate": 1.0, "read_at": now, "shuffle": False, "repeat": 0, "can_seek": False,
+                "can_shuffle": False, "can_repeat": False, "can_next": True, "can_prev": True,
+                "timed": self.timed}
+
+    def restart(self):
+        self.position, self.timed = 0.0, True
+
+
+def pick_player(system, title, last):
+    """Show the player that is playing; when both are paused, stay on the last one."""
+    ready = {name: t for name, t in (("system", system), ("title", title)) if t}
+    playing = [name for name, t in ready.items() if t["playing"]]
+    for names in (playing, list(ready)):
+        if names:
+            return last if last in names else names[0]
+    return None
 
 
 def parse_lrc(text):

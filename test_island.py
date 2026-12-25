@@ -55,6 +55,55 @@ class LogicTests(unittest.TestCase):
         self.assertIsNone(logic.next_line_in(lines, 12.0))
         self.assertIsNone(logic.next_line_in([], 1.0))
 
+    def test_song_from_a_window_title(self):
+        read = logic.title_song
+        self.assertEqual(read("\u25b6 Wesh Ghadab - Hamo Bika"), ("Wesh Ghadab", "Hamo Bika", True))
+        self.assertEqual(read("One - Two - Singer"), ("One - Two", "Singer", False))
+        for other in ("Anghami", "Anghami - Play music", "", None, " - "):
+            self.assertIsNone(read(other))
+
+    def test_title_player_keeps_time(self):
+        player = logic.TitlePlayer("anghami")
+        self.assertIsNone(player.update(None, 0))
+        first = player.update("\u25b6 A - X", 10)
+        self.assertEqual((first["title"], first["artist"], first["playing"]), ("A", "X", True))
+        self.assertFalse(first["timed"])  # joined in the middle of the song
+        second = player.update("\u25b6 B - X", 20)
+        self.assertTrue(second["timed"])
+        self.assertEqual(second["position"], 0)
+        self.assertEqual(player.update("\u25b6 B - X", 25)["position"], 5)
+        self.assertEqual(player.update("B - X", 26)["position"], 6)
+        self.assertEqual(player.update("B - X", 60)["position"], 6)  # paused
+        self.assertEqual(player.update("\u25b6 B - X", 61)["position"], 6)
+        self.assertEqual(player.update("\u25b6 B - X", 63)["position"], 8)
+
+    def test_which_player_is_shown(self):
+        pick = logic.pick_player
+        on, off = {"playing": True}, {"playing": False}
+        self.assertEqual(pick(on, off, "title"), "system")
+        self.assertEqual(pick(off, on, "system"), "title")
+        self.assertEqual(pick(off, off, "title"), "title")  # paused: stay on the last one
+        self.assertEqual(pick(off, off, "system"), "system")
+        self.assertEqual(pick(None, off, "system"), "title")
+        self.assertEqual(pick(on, None, "title"), "system")
+        self.assertIsNone(pick(None, None, "title"))
+
+    def test_position_without_a_length(self):
+        self.assertEqual(logic.live_position(10, 5, 0, True), 15)
+
+    def test_buttons_reach_the_shown_player(self):
+        import sources
+        media = sources.Media()
+        media._send = MagicMock()
+        with patch("sources.press_key") as press:
+            media.next()
+            press.assert_not_called()
+            media.source = "title"
+            media.play_pause(), media.next(), media.previous()
+        self.assertEqual([c.args[0] for c in press.call_args_list], [0xB3, 0xB0, 0xB1])
+        media._send.assert_called_once()
+        media.loop.close()
+
     def test_playback_is_asked_for_anew(self):
         """Windows updates a kept session up to 10 seconds late."""
         import asyncio
@@ -330,6 +379,13 @@ class ControlTests(unittest.TestCase):
         self.island.lyrics_wait = 0
         self.island.on_media(song)
         self.assertEqual(self.lyrics.ask.call_count, 2)
+
+    def test_no_lyrics_when_the_position_is_unknown(self):
+        song = track(key=("anghami", "A", "B"), duration=0.0)
+        self.island.on_media(song | {"timed": False})
+        self.lyrics.ask.assert_not_called()
+        self.island.on_media(song | {"timed": True})
+        self.lyrics.ask.assert_called_once()
 
     def test_browser_titles_are_never_looked_up(self):
         from extras import Lyrics

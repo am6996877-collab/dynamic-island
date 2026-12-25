@@ -182,6 +182,7 @@ class Island(QWidget):
                 self.lines = []
             self.asked = None
         if (self.lyrics_on and song and self.track["playing"] and self.asked is None
+                and self.track.get("timed", True)  # without a position, no line can be picked
                 and time.monotonic() >= self.lyrics_wait):
             self.asked = song
             self.lyrics.ask(self.track)
